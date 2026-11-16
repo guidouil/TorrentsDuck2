@@ -101,7 +101,7 @@ describe('source URL addition', () => {
 describe('client API detection errors', () => {
   it('preserves the server diagnostic without changing ordinary Error handling', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ message: 'Unsupported format', diagnostic: 'Safe report' }, { status: 422 })));
-    await expect(api('/api/search/sources')).rejects.toMatchObject({ message: 'Unsupported format', diagnostic: 'Safe report' });
+    await expect(api('/api/search/sources')).rejects.toMatchObject({ message: 'Unsupported format', status: 422, diagnostic: 'Safe report' });
   });
 
   it('ignores diagnostic values that are not text', async () => {

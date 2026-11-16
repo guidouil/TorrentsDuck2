@@ -15,14 +15,15 @@ function explorer(url: string, shallowUrl?: string, api = vi.fn().mockResolvedVa
   const assign = vi.fn();
   const anchor = { href: '', download: '', click: vi.fn() };
   const createObjectURL = vi.fn(() => 'blob:preview');
+  const clipboard = { writeText: vi.fn().mockResolvedValue(undefined) };
   const PreviewURL = class extends URL { static createObjectURL = createObjectURL; static revokeObjectURL = vi.fn(); };
   const context: Record<string, any> = {
-    URL: PreviewURL, URLSearchParams, Blob, api, goto, navigator: device, window: { location: { assign, origin: new URL(url).origin } }, document: { createElement: vi.fn(() => anchor) }, $t: { audioResumeHelp: 'Resume playback', browserUnsupported: 'Unsupported media' },
+    URL: PreviewURL, URLSearchParams, Blob, api, goto, navigator: { ...device, clipboard }, window: { location: { assign, origin: new URL(url).origin } }, document: { createElement: vi.fn(() => anchor) }, $t: { audioResumeHelp: 'Resume playback', browserUnsupported: 'Unsupported media' },
     page: { url: new URL(url), shallow: shallowUrl ? { url: new URL(shallowUrl) } : null },
     $state: (value: unknown) => value, $derived: (value: unknown) => value, $effect: () => {}
   };
-  runInNewContext(transpile(`${script}\nglobalThis.explorer = { browse, enter, switchSpace, loadFiles, fileIcon, mobileVlcUrl, makeLink, ask, mutate, openVideo, changeAudioTrack, loadedVideo, canPlayAudio, setPlayer: (element) => { player = element; }, videoSource: () => video ? fileUrl(video, true, selectedAudio) : '', state: () => ({ space, path, query, sort, streaming, entries, loading, busy, error, link, linkOpen, vlcLink, dialogOpen, selected, video, videoOpen, audioTracks, selectedAudio, audioLoading, audioError, mobilePlayback }) };`), context);
-  return { api, goto, assign, anchor, createObjectURL, ...context.explorer as {
+  runInNewContext(transpile(`${script}\nglobalThis.explorer = { browse, enter, switchSpace, loadFiles, fileIcon, mobileVlcUrl, makeLink, copyLink, ask, mutate, openVideo, changeAudioTrack, loadedVideo, canPlayAudio, setPlayer: (element) => { player = element; }, videoSource: () => video ? fileUrl(video, true, selectedAudio) : '', state: () => ({ space, path, query, sort, streaming, entries, loading, busy, error, link, linkOpen, vlcLink, dialogOpen, selected, video, videoOpen, audioTracks, selectedAudio, audioLoading, audioError, mobilePlayback }) };`), context);
+  return { api, goto, assign, anchor, createObjectURL, clipboard, ...context.explorer as {
     browse: (values: Record<string, string>, replace?: boolean) => void;
     enter: (path: string) => void;
     switchSpace: (space: string) => void;
@@ -30,6 +31,7 @@ function explorer(url: string, shallowUrl?: string, api = vi.fn().mockResolvedVa
     fileIcon: (name: string) => string;
     mobileVlcUrl: (url: string, name: string) => string;
     makeLink: (entry: { name: string; path: string }, launch?: boolean) => Promise<void>;
+    copyLink: () => Promise<void>;
     ask: (action: string, entry: { name: string; path: string }) => void;
     mutate: (event: { preventDefault: () => void }) => Promise<void>;
     openVideo: (entry: { name: string; path: string }) => Promise<void>;
@@ -44,6 +46,8 @@ function explorer(url: string, shallowUrl?: string, api = vi.fn().mockResolvedVa
 
 const origin = 'https://duck.example.com/files';
 const shared = `${origin}?space=share&path=Films%2F%C3%89t%C3%A9+2026&search=version+longue&sort=size&offset=50`;
+const mediaName = 'Été & hiver #100%?.mkv';
+const mediaUrl = `https://duck.example.com/api/files/play/${'x'.repeat(43)}/${encodeURIComponent(mediaName)}`;
 
 describe('file deletion', () => {
   it.each([
@@ -61,14 +65,12 @@ describe('file deletion', () => {
 });
 
 describe('mobile VLC playback', () => {
-  const mediaUrl = `https://duck.example.com/api/files/play/${'x'.repeat(43)}`;
-
   it.each([
     ['Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36', 'film.mkv', 'video'],
     ['Mozilla/5.0 (Linux; Android 15; Pixel Tablet) AppleWebKit/537.36 Chrome/130.0 Safari/537.36', 'musique.FLAC', 'audio']
   ])('targets VLC on Android with the media type, including tablets (%s)', (userAgent, name, type) => {
     const files = explorer(origin, undefined, undefined, { userAgent, maxTouchPoints: 5 });
-    expect(files.mobileVlcUrl(mediaUrl, name)).toBe(`intent://duck.example.com/api/files/play/${'x'.repeat(43)}#Intent;scheme=https;package=org.videolan.vlc;type=${type}/*;end`);
+    expect(files.mobileVlcUrl(mediaUrl, name)).toBe(`intent://duck.example.com/api/files/play/${'x'.repeat(43)}/${encodeURIComponent(mediaName)}#Intent;scheme=https;package=org.videolan.vlc;type=${type}/*;end`);
     expect(files.mobileVlcUrl('http://127.0.0.1:5173/api/files/play/token', name)).toContain('intent://127.0.0.1:5173/api/files/play/token#Intent;scheme=http;');
   });
 
@@ -78,8 +80,8 @@ describe('mobile VLC playback', () => {
     ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15', 5]
   ])('encodes the stream URL on iOS and iPadOS desktop mode (%s)', (userAgent, maxTouchPoints) => {
     const files = explorer(origin, undefined, undefined, { userAgent, maxTouchPoints });
-    const url = `${mediaUrl}?name=${encodeURIComponent('Été & hiver.mkv')}&inline=1`;
-    expect(files.mobileVlcUrl(url, 'Été & hiver.mkv')).toBe(`vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(url)}`);
+    const url = `${mediaUrl}?inline=1`;
+    expect(files.mobileVlcUrl(url, mediaName)).toBe(`vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(url)}`);
   });
 
   it.each([
@@ -90,13 +92,15 @@ describe('mobile VLC playback', () => {
     expect(explorer(origin, undefined, undefined, { userAgent, maxTouchPoints }).mobileVlcUrl(mediaUrl, 'film.mp4')).toBe('');
   });
 
-  it('prepares a revocable link before offering a separate tap to open VLC', async () => {
+  it('prepares and copies the named link before offering a separate tap to open VLC', async () => {
     const link = { id: 'link-id', url: mediaUrl, expiresAt: '2026-10-24T20:00:00.000Z' };
     const api = vi.fn().mockResolvedValue(link);
     const files = explorer(shared, undefined, api, { userAgent: 'Android', maxTouchPoints: 5 });
-    await files.makeLink({ name: 'film.mkv', path: 'Films/Été 2026/film.mkv' });
-    expect(api).toHaveBeenCalledWith('/api/files/share', { method: 'POST', body: JSON.stringify({ space: 'share', path: 'Films/Été 2026/film.mkv' }) });
-    expect(files.state()).toMatchObject({ link, linkOpen: true, busy: false, error: '', vlcLink: files.mobileVlcUrl(mediaUrl, 'film.mkv') });
+    await files.makeLink({ name: mediaName, path: `Films/Été 2026/${mediaName}` });
+    expect(api).toHaveBeenCalledWith('/api/files/share', { method: 'POST', body: JSON.stringify({ space: 'share', path: `Films/Été 2026/${mediaName}` }) });
+    expect(files.state()).toMatchObject({ link, linkOpen: true, busy: false, error: '', vlcLink: files.mobileVlcUrl(mediaUrl, mediaName) });
+    await files.copyLink();
+    expect(files.clipboard.writeText).toHaveBeenCalledWith(mediaUrl);
     expect(files.goto).not.toHaveBeenCalled();
   });
 });
@@ -334,9 +338,9 @@ describe('streaming view', () => {
 
 
 it('downloads a VLC playlist immediately on desktop poster click', async () => {
-  const link = { id: 'link-id', url: 'https://duck.example.com/api/files/play/token', expiresAt: '2026-11-04T20:00:00.000Z' };
+  const link = { id: 'link-id', url: mediaUrl, expiresAt: '2026-11-04T20:00:00.000Z' };
   const files = explorer(`${origin}?view=streaming`, undefined, vi.fn().mockResolvedValue(link));
-  await files.makeLink({ name: 'film.mkv', path: 'Films/film.mkv' }, true);
+  await files.makeLink({ name: mediaName, path: `Films/${mediaName}` }, true);
   expect(files.assign).not.toHaveBeenCalled();
   expect(files.anchor).toMatchObject({ href: 'blob:preview', download: 'torrents-duck.m3u' });
   expect(files.anchor.click).toHaveBeenCalledOnce();

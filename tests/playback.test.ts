@@ -18,10 +18,19 @@ describe('revocable VLC links', () => {
 		mocked.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'link-id' }]);
 		const link = await createPlayback('member', { space: 'downloads', path: 'video.mp4' }, 'https://duck.example');
 		expect(link.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
-		expect(link.url).toBe(`https://duck.example/api/files/play/${link.token}`);
+		expect(link.url).toBe(`https://duck.example/api/files/play/${link.token}/video.mp4`);
 		const stored = mocked.query.mock.calls[1][1][0];
 		expect(stored).toBe(createHash('sha256').update(link.token).digest('hex'));
 		expect(stored).not.toBe(link.token);
+	});
+	it('ends the URL with the encoded filename without exposing its parent folders', async () => {
+		const name = 'Été & hiver #1? 100%.mkv';
+		const path = `Films/Sous-dossier/${name}`;
+		mocked.resolveFile.mockResolvedValueOnce({ absolute: `/data/share/${path}`, relative: path });
+		mocked.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'link-id' }]);
+		const link = await createPlayback('member', { space: 'share', path }, 'https://duck.example');
+		expect(link.url).toBe(`https://duck.example/api/files/play/${link.token}/%C3%89t%C3%A9%20%26%20hiver%20%231%3F%20100%25.mkv`);
+		expect(mocked.query.mock.calls[1][1][3]).toBe(path);
 	});
 	it('checks account state, expiry and revocation before resolving a file', async () => {
 		await expect(playbackFile('x'.repeat(43))).rejects.toMatchObject({ status: 404 });

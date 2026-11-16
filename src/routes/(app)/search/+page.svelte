@@ -50,6 +50,7 @@
       const value = await api<{ sources: Source[]; canManage: boolean }>('/api/search/sources');
       if (disposed) return;
       sources = value.sources;
+      if (source && !sources.some((item) => item.id === source && item.installed && item.enabled)) source = '';
       canManage = value.canManage;
     } catch (cause) { if (!disposed) error = (cause as Error).message; }
     finally { if (!disposed) sourcesLoading = false; }
@@ -79,6 +80,7 @@
       if (running) timer = setTimeout(() => { void poll(id, run); }, 1500);
     } catch (cause) {
       if (disposed || run !== version || request !== requestVersion) return;
+      if ((cause as Error & { status?: number }).status === 404) searchId = '';
       running = false;
       interrupted = true;
       error = (cause as Error).message;
@@ -130,6 +132,7 @@
 
   function applyFilters(event?: SubmitEvent) {
     event?.preventDefault();
+    if (searched && !searchId) return;
     if (minSize !== undefined && maxSize !== undefined && minSize > maxSize) { error = $t.searchSizeRange; return; }
     filters = { sort, minSeeders, minSize: minSize === undefined ? undefined : Math.round(minSize * 1024 ** 3), maxSize: maxSize === undefined ? undefined : Math.round(maxSize * 1024 ** 3) };
     currentPage = 1;
@@ -140,7 +143,7 @@
   }
 
   async function add(result: Result) {
-    if (adding || added.includes(result.url)) return;
+    if (adding || added.includes(result.url) || (!searchId && result.url.startsWith('search:'))) return;
     adding = result.url;
     error = '';
     notice = '';
@@ -160,12 +163,39 @@
   }
 
   onMount(() => {
+    if (!data.user) return;
+    const storageKey = `torrentduck.search.v1:${data.user.id}`;
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
+      const optionalNumber = (value: unknown) => value === undefined || (typeof value === 'number' && Number.isFinite(value));
+      const sorts = ['seeders', 'leechers', 'date', 'size', 'name'];
+      if (saved && ['query', 'source', 'searchId', 'sort'].every((key) => typeof saved[key] === 'string') &&
+        saved.query.length <= 200 && saved.searchId.length <= 100 && sorts.includes(saved.sort) &&
+        ['running', 'interrupted', 'searched', 'truncated'].every((key) => typeof saved[key] === 'boolean') &&
+        Number.isSafeInteger(saved.total) && saved.total >= 0 && saved.total <= 2000 &&
+        Number.isSafeInteger(saved.currentPage) && saved.currentPage >= 1 && saved.currentPage <= Math.max(1, Math.ceil(saved.total / 100)) &&
+        ['minSeeders', 'minSize', 'maxSize'].every((key) => optionalNumber(saved[key])) &&
+        saved.filters && sorts.includes(saved.filters.sort) && ['minSeeders', 'minSize', 'maxSize'].every((key) => optionalNumber(saved.filters[key]) && (saved.filters[key] === undefined || saved.filters[key] >= 0)) &&
+        Array.isArray(saved.added) && saved.added.length <= 2000 && saved.added.every((url: unknown) => typeof url === 'string') &&
+        Array.isArray(saved.results) && saved.results.length <= 100 && saved.results.every((item: Result) => item &&
+          ['name', 'url', 'descriptionUrl', 'source'].every((key) => typeof item[key as keyof Result] === 'string') &&
+          [item.size, item.seeders, item.leechers].every(Number.isFinite) &&
+          (item.publishedAt === null || (Number.isFinite(item.publishedAt) && Math.abs(item.publishedAt) <= 8_640_000_000_000_000)) &&
+          /^(?:https?:\/\/|magnet:\?|search:)/i.test(item.url) && (!item.descriptionUrl || /^https?:\/\//i.test(item.descriptionUrl)))) {
+        ({ query, source, searchId, results, total, running, interrupted, searched, currentPage, sort, minSeeders, minSize, maxSize, filters, truncated, added } = saved);
+      }
+    } catch { /* Keep the initial state when browser storage is unavailable or invalid. */ }
+    $effect(() => {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify({ query, source, searchId, results, total, running, interrupted: interrupted || starting, searched, currentPage, sort, minSeeders, minSize, maxSize, filters, truncated, added }));
+      } catch { /* Searching still works when browser storage is unavailable or full. */ }
+    });
     void loadSources();
+    if (searchId) void poll(searchId, version);
     return () => {
       disposed = true;
       version++;
       clearTimeout(timer);
-      if (searchId) void removeSearch(searchId);
     };
   });
 </script>
@@ -190,13 +220,14 @@
     <div class="empty"><Icon name="search" size={40} /><p>{$t.searchInitial}</p></div>
   {:else}
     <form class="toolbar result-filters" onsubmit={applyFilters}>
-      <label>{$t.sort}<select bind:value={sort} onchange={() => applyFilters()}><option value="seeders">{$t.searchMostSeeders}</option><option value="leechers">{$t.searchMostLeechers}</option><option value="date">{$t.searchRecent}</option><option value="size">{$t.searchLargest}</option><option value="name">{$t.name}</option></select></label>
-      <label>{$t.searchMinSeeders}<input type="number" min="0" max="1000000000" step="1" bind:value={minSeeders} /></label>
-      <label>{$t.searchMinSize}<input type="number" min="0" max="1000000" step="any" bind:value={minSize} /></label>
-      <label>{$t.searchMaxSize}<input type="number" min="0" max="1000000" step="any" bind:value={maxSize} /></label>
-      <button class="secondary" disabled={starting}>{$t.searchApplyFilters}</button>
+      <label>{$t.sort}<select bind:value={sort} disabled={!searchId} onchange={() => applyFilters()}><option value="seeders">{$t.searchMostSeeders}</option><option value="leechers">{$t.searchMostLeechers}</option><option value="date">{$t.searchRecent}</option><option value="size">{$t.searchLargest}</option><option value="name">{$t.name}</option></select></label>
+      <label>{$t.searchMinSeeders}<input type="number" min="0" max="1000000000" step="1" bind:value={minSeeders} disabled={!searchId} /></label>
+      <label>{$t.searchMinSize}<input type="number" min="0" max="1000000" step="any" bind:value={minSize} disabled={!searchId} /></label>
+      <label>{$t.searchMaxSize}<input type="number" min="0" max="1000000" step="any" bind:value={maxSize} disabled={!searchId} /></label>
+      <button class="secondary" disabled={starting || !searchId}>{$t.searchApplyFilters}</button>
       <span class="spacer"></span><a class="quiet-button" href="/"><Icon name="transfer" size={18} />{$t.searchViewTransfers}</a>
     </form>
+    {#if !searchId && results.length}<p class="search-limit" role="status">{$t.searchCachedExpired}</p>{/if}
     {#if truncated}<p class="search-limit">{$t.searchTruncated}</p>{/if}
     {#if !results.length}
       <div class="empty" role="status"><p>{starting || running || fetching ? $t.searchRunning : interrupted ? $t.searchFailed : $t.noResults}</p></div>
@@ -204,7 +235,7 @@
       <div class="table-wrap">
         <!-- Preserve table semantics when CSS displays rows as cards. -->
         <!-- svelte-ignore a11y_no_redundant_roles -->
-        <table role="table" aria-label={$t.searchResults}>
+        <table role="table" aria-label={$t.searchResults} aria-busy={fetching}>
           <thead role="rowgroup"><tr role="row"><th scope="col">{$t.name}</th><th scope="col">{$t.size}</th><th scope="col">{$t.date}</th><th scope="col">{$t.searchSeeders} / {$t.searchLeechers}</th><th scope="col"><span class="sr-only">{$t.actions}</span></th></tr></thead>
           <tbody role="rowgroup">{#each results as result, index (`${result.url}:${index}`)}
             <tr role="row">
@@ -212,7 +243,7 @@
               <td class="result-size" role="cell"><span class="mobile-label" aria-hidden="true">{$t.size}</span>{result.size < 0 ? '—' : bytes(result.size)}</td>
               <td class="result-date" role="cell"><span class="mobile-label" aria-hidden="true">{$t.date}</span>{result.publishedAt == null ? $t.searchDateUnknown : new Date(result.publishedAt).toLocaleDateString($language)}</td>
               <td class="result-peers" role="cell"><span class="mobile-label" aria-hidden="true">{$t.searchSeeders} / {$t.searchLeechers}</span><span class="accent">{result.seeders < 0 ? '—' : result.seeders}</span> / {result.leechers < 0 ? '—' : result.leechers}</td>
-              <td class="result-actions" role="cell"><button class={['secondary', { added: added.includes(result.url) }]} disabled={!!adding || added.includes(result.url)} aria-busy={adding === result.url} aria-label={`${added.includes(result.url) ? $t.searchAdded : $t.searchAdd} : ${result.name}`} onclick={() => add(result)}><Icon name={added.includes(result.url) ? 'check' : 'plus'} size={18} />{added.includes(result.url) ? $t.searchAdded : $t.searchAdd}</button></td>
+              <td class="result-actions" role="cell"><button class={['secondary', { added: added.includes(result.url) }]} disabled={!!adding || added.includes(result.url) || (!searchId && result.url.startsWith('search:'))} aria-busy={adding === result.url} aria-label={`${added.includes(result.url) ? $t.searchAdded : $t.searchAdd} : ${result.name}`} onclick={() => add(result)}><Icon name={added.includes(result.url) ? 'check' : 'plus'} size={18} />{added.includes(result.url) ? $t.searchAdded : $t.searchAdd}</button></td>
             </tr>
           {/each}</tbody>
         </table>

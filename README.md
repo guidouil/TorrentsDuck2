@@ -80,6 +80,8 @@ The explorer displays the whole folder without pagination. Date and name sorting
 
 In the file browser, “Open in VLC” prepares a revocable playback link valid for six hours. On Android, iPhone and iPad, then tap the dialog's “Open in VLC” button to pass the media to the installed app; the browser may ask for confirmation. The website cannot check whether VLC is installed. Copying the link and downloading the playlist remain available, including on desktop or when the browser blocks opening the app.
 
+Copied playback links end with the original filename and extension (`/api/files/play/<token>/Movie.mkv`) so download clients can read the name from the URL. Use the dialog's **Copy** button to paste this link into an external player or download client such as Freebox Files. Links still expire after six hours, and existing links without a filename remain valid until they expire or are revoked.
+
 The web player's **Audio track** selector lists a MKV's languages and track names. On desktop, including Brave, changing tracks keeps the current position, pause state and volume so you can check a French dub's synchronization. Tracks whose audio codec the browser cannot decode require VLC; VLC is also recommended on phones and tablets. Selection changes only the streamed MKV headers, without modifying the shared file or re-encoding its media. Unusual MKV headers that cannot be read safely also fall back to VLC.
 
 ### Studio
@@ -101,6 +103,8 @@ The Search page finds torrents and adds them to collective transfers. The initia
 Source managers can also add a source by URL, with detection of JSON, RSS/Atom/Torznab, or HTML containing recognized magnets, torrent files or hashes. Use `{query}` for keywords, or a fixed list or feed filtered by name. Optional HTTP Basic, Bearer or `X-Api-Key` authentication requires HTTPS. URLs and credentials are encrypted on the server; sources and their access are shared among approved members. If detection fails, copy the detection report from Sources or Search when requesting a new adapter. See the [limits and procedure](docs/deployment.en.md#search-and-sources). Apply `db:migrate` on an existing installation to create `search_sources`.
 
 Sorting by seeders, leechers, newest date, size or name, and filtering by minimum seeders and size, happen before pagination over a maximum of 2,000 results; reaching the limit is reported. Search can target one source or all active sources. Dates not provided by the engine remain unknown; Snowfl and LimeTorrents dates are approximate when available.
+
+Search keeps the last query, source, visible results, filters and page in this browser's local storage, separately for each account. They are restored after navigation or a reload, without starting another search. Server search jobs still expire after five minutes: cached results remain visible, but pagination, filters and additions from URL sources require a new search once the job expires. Nothing is synchronized between browsers; clearing site data removes the saved state.
 
 ### Transfer gauges
 

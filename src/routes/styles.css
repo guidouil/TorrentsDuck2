@@ -338,8 +338,8 @@ dialog p { overflow-wrap: anywhere; font-size: 14px; color: var(--muted); line-h
 .chat-panel { display: flex; flex-direction: column; height: calc(100dvh - 44px); min-height: 320px; }
 .chat-messages { padding: 12px; overflow: auto; flex: 1; display: flex; flex-direction: column; gap: 2px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .chat-date { margin-block: 8px 4px; color: var(--muted); font-size: 12px; }
-.chat-entry { display: grid; grid-template-columns: 7ch 14ch minmax(0, 1fr); align-items: baseline; gap: 10px; min-width: 0; padding-block: 2px; line-height: 1.45; }
-.chat-entry strong { min-width: 0; color: var(--accent-ink); font-weight: 600; overflow-wrap: anywhere; }
+.chat-entry { display: grid; grid-template-columns: 7ch fit-content(50%) minmax(0, 1fr); align-items: baseline; gap: 10px; min-width: 0; padding-block: 2px; line-height: 1.45; }
+.chat-entry strong { min-width: 14ch; color: var(--accent-ink); font-weight: 600; overflow-wrap: anywhere; }
 .chat-name-short { display: none; }
 .chat-entry time { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .chat-entry p { min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -460,6 +460,7 @@ dialog p { overflow-wrap: anywhere; font-size: 14px; color: var(--muted); line-h
   .app-shell .toolbar, .app-shell .panel-bottom { padding-inline: 0; }
   .chat-messages { padding-inline: 0; }
   .chat-entry { grid-template-columns: max-content minmax(10ch, max-content) minmax(0, 1fr); gap: 0; font-size: 13px; }
+  .chat-entry strong { min-width: 0; }
   .chat-name-full { display: none; }
   .chat-name-short { display: inline; }
   .chat-entry p { margin-inline-start: 6px; }

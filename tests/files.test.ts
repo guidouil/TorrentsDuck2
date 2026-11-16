@@ -6,11 +6,13 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { relativePath, resolveFile, listFiles, listStreamingFiles, changeFiles, downloadFile, uploadFile, byteRange, moveWithoutReplacement } from '../src/lib/server/files';
 import { POST } from '../src/routes/api/files/+server';
 import { GET as streaming } from '../src/routes/api/files/streaming/+server';
+import { GET as play, HEAD as playbackHead } from '../src/routes/api/files/play/[token]/[[filename]]/+server';
 
-const mocks = vi.hoisted(() => ({ member: vi.fn(), audit: vi.fn(), statfs: vi.fn() }));
+const mocks = vi.hoisted(() => ({ member: vi.fn(), audit: vi.fn(), statfs: vi.fn(), playbackFile: vi.fn() }));
 vi.mock('node:fs/promises', async (original) => ({ ...await original<typeof import('node:fs/promises')>(), statfs: mocks.statfs }));
 vi.mock('../src/lib/server/permissions', () => ({ requireMember: mocks.member }));
 vi.mock('../src/lib/server/audit', () => ({ audit: mocks.audit }));
+vi.mock('../src/lib/server/playback', () => ({ playbackFile: mocks.playbackFile }));
 
 let directory: string;
 beforeEach(async () => {
@@ -27,7 +29,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(directory, { recursive: true, force: true }); });
 
-function event<Route extends '/api/files' | '/api/files/streaming' = '/api/files'>(url: string, options: RequestInit = {}) {
+function event<Route extends '/api/files' | '/api/files/streaming' | '/api/files/play/[token]/[[filename]]' = '/api/files'>(url: string, options: RequestInit = {}) {
 	const request = new Request(url, options);
 	return { request, url: new URL(url) } as RequestEvent<Record<string, never>, Route>;
 }
@@ -217,6 +219,20 @@ describe('file boundary', () => {
 });
 
 describe('protected media', () => {
+	it.each([undefined, 'Été & hiver #1? 100%.mkv'])('serves the token file with or without a decorative filename (%s)', async (filename) => {
+		const token = 'x'.repeat(43);
+		mocks.playbackFile.mockResolvedValue({ space: 'downloads', path: 'movie.mp4' });
+		const url = `http://localhost/api/files/play/${token}${filename ? `/${encodeURIComponent(filename)}` : ''}`;
+		const response = await play({ ...event<'/api/files/play/[token]/[[filename]]'>(url, { headers: { range: 'bytes=3-5' } }), params: { token, filename } });
+		expect(mocks.playbackFile).toHaveBeenCalledWith(token);
+		expect(response.status).toBe(206);
+		expect(response.headers.get('content-range')).toBe('bytes 3-5/10');
+		expect(response.headers.get('content-disposition')).toBe("inline; filename*=UTF-8''movie.mp4");
+		expect(await response.text()).toBe('345');
+		const head = await playbackHead({ ...event<'/api/files/play/[token]/[[filename]]'>(url, { method: 'HEAD' }), params: { token, filename } });
+		expect(head.body).toBeNull();
+		expect(head.headers.get('content-length')).toBe('10');
+	});
 	it('supports seek, suffix ranges and HEAD', async () => {
 		const response = await downloadFile(event('http://localhost', { headers: { range: 'bytes=3-5' } }), 'downloads', 'movie.mp4', true);
 		expect(response.status).toBe(206);
