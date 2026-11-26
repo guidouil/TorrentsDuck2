@@ -27,6 +27,7 @@
   let requestNumber = 0;
   const fileIcon = (name: string) => /\.(mp4|m4v|webm|ogv|mkv|mov|avi|mpeg|mpg|wmv|flv|m2ts|mts|vob|3gp)$/i.test(name) ? 'video-file' : /\.(mp3|m4a|ogg|oga|flac|wav|aac|opus|aiff|aif|wma|ape|alac)$/i.test(name) ? 'audio-file' : 'file';
   const fileUrl = (entry: Entry, inline = false, audio = '') => `/api/files/download?${new URLSearchParams({ space, path: entry.path, ...(inline ? { inline: '1', ...(audio ? { audio } : {}) } : {}) })}`;
+  const folderZipUrl = (path: string) => `/api/files/archive?${new URLSearchParams({ space, path })}`;
   async function loadFiles() { const number = ++requestNumber; loading = true; error = ''; entries = []; total = 0; try { const result = await api(streaming ? `/api/files/streaming?${new URLSearchParams({ space, search: query })}` : `/api/files?${new URLSearchParams({ space, path, search: query, sort, all: '1' })}`); if (number !== requestNumber) return; entries = result.entries; total = result.total; } catch (e) { if (number === requestNumber) error = (e as Error).message; } finally { if (number === requestNumber) loading = false; } }
   $effect(() => {
     space; path; query; sort; streaming;
@@ -122,7 +123,16 @@
   </div>
   {#if streaming}<p class="streaming-help">{$t.streamingHelp}</p>{:else}<div class="explorer-location">
     <div class="breadcrumbs" aria-label={$t.path}><button disabled={busy} onclick={() => enter('')}>{space === 'downloads' ? $t.downloads : $t.shared}</button>{#each parts as part, i (parts.slice(0, i + 1).join('/'))}<span>/</span><button disabled={busy} onclick={() => enter(parts.slice(0, i + 1).join('/'))} aria-current={i === parts.length - 1 ? 'location' : undefined}>{part}</button>{/each}</div>
-    <div class="file-actions"><button type="button" class="secondary" onclick={() => { ftpsOpen = true; }}>{$t.ftpsHelp}</button>{#if space === 'share'}<button class="secondary" disabled={busy} onclick={() => ask('mkdir')}><Icon name="plus" size={18} />{$t.newFolder}</button><button class="primary" disabled={busy} onclick={() => filesInput?.click()}><Icon name="upload" size={18} />{$t.upload}</button>{/if}</div>
+    <div class="file-actions">
+      {#if path && !loading && !error}
+        <a class="button secondary" href={folderZipUrl(path)} data-sveltekit-reload><Icon name="download" size={18} />{$t.downloadFolderZip}</a>
+      {/if}
+      <button type="button" class="secondary" onclick={() => { ftpsOpen = true; }}>{$t.ftpsHelp}</button>
+      {#if space === 'share'}
+        <button class="secondary" disabled={busy} onclick={() => ask('mkdir')}><Icon name="plus" size={18} />{$t.newFolder}</button>
+        <button class="primary" disabled={busy} onclick={() => filesInput?.click()}><Icon name="upload" size={18} />{$t.upload}</button>
+      {/if}
+    </div>
   </div>
   {/if}
   <Notification bind:message={error} kind="error" /><Notification bind:message={notice} kind="info" />
@@ -155,7 +165,20 @@
             <td class="name-cell" role="cell">{#if entry.directory}<button class="file-link" disabled={busy} onclick={() => enter(entry.path)}><span class="file-glyph"><Icon name="folder" size={24} /></span><span class="truncate">{entry.name}</span></button>{:else}<a href={fileUrl(entry)} class="file-link"><span class="file-glyph"><Icon name={fileIcon(entry.name)} size={24} /></span><span class="truncate">{entry.name}</span></a>{/if}</td>
             <td class="muted" role="cell"><span class="mobile-label" aria-hidden="true">{$t.size}</span>{entry.directory ? '—' : bytes(entry.size)}</td>
             <td class="muted" role="cell"><span class="mobile-label" aria-hidden="true">{$t.date}</span><time datetime={entry.modifiedAt}>{new Date(entry.modifiedAt).toLocaleString($language)}</time></td>
-            <td class="actions-cell" role="cell"><div class="row-actions">{#if !entry.directory}{#if fileIcon(entry.name) === 'video-file'}<a class="icon-button" title={$t.studio.createClip} aria-label={$t.studio.createClip} href={`/studio?${new URLSearchParams({ space, path: entry.path })}`}><Icon name="edit" size={22} /><span class="action-label">{$t.studio.createClip}</span></a>{/if}<a class="icon-button" title={$t.download} aria-label={$t.download} href={fileUrl(entry)}><Icon name="download" size={22} /><span class="action-label">{$t.download}</span></a>{#if /\.(mp4|m4v|webm|ogv|mkv|mov|avi|m4a|mp3|ogg|flac)$/i.test(entry.name)}<button class="icon-button" title={$t.play} aria-label={$t.play} onclick={() => openVideo(entry)}><Icon name="play" size={22} /><span class="action-label">{$t.play}</span></button><button class="icon-button warning" title={$t.share} aria-label={$t.share} disabled={busy} onclick={() => makeLink(entry)}><Icon name="cone" size={22} /><span class="action-label">{$t.share}</span></button>{/if}{/if}{#if space === 'share'}<button class="icon-button" title={$t.rename} aria-label={$t.rename} disabled={busy} onclick={() => ask('rename', entry)}><Icon name="edit" size={22} /><span class="action-label">{$t.rename}</span></button>{/if}<button class="icon-button danger" title={$t.delete} aria-label={$t.delete} disabled={busy} onclick={() => ask('delete', entry)}><Icon name="trash" size={22} /><span class="action-label">{$t.delete}</span></button></div></td>
+            <td class="actions-cell" role="cell"><div class="row-actions">
+              {#if entry.directory}
+                <a class="icon-button" title={$t.downloadFolderZip} aria-label={`${$t.downloadFolderZip} (${entry.name})`} href={folderZipUrl(entry.path)} data-sveltekit-reload><Icon name="download" size={22} /></a>
+              {:else}
+                {#if fileIcon(entry.name) === 'video-file'}<a class="icon-button" title={$t.studio.createClip} aria-label={$t.studio.createClip} href={`/studio?${new URLSearchParams({ space, path: entry.path })}`}><Icon name="edit" size={22} /><span class="action-label">{$t.studio.createClip}</span></a>{/if}
+                <a class="icon-button" title={$t.download} aria-label={$t.download} href={fileUrl(entry)}><Icon name="download" size={22} /><span class="action-label">{$t.download}</span></a>
+                {#if /\.(mp4|m4v|webm|ogv|mkv|mov|avi|m4a|mp3|ogg|flac)$/i.test(entry.name)}
+                  <button class="icon-button" title={$t.play} aria-label={$t.play} onclick={() => openVideo(entry)}><Icon name="play" size={22} /><span class="action-label">{$t.play}</span></button>
+                  <button class="icon-button warning" title={$t.share} aria-label={$t.share} disabled={busy} onclick={() => makeLink(entry)}><Icon name="cone" size={22} /><span class="action-label">{$t.share}</span></button>
+                {/if}
+              {/if}
+              {#if space === 'share'}<button class="icon-button" title={$t.rename} aria-label={$t.rename} disabled={busy} onclick={() => ask('rename', entry)}><Icon name="edit" size={22} /><span class="action-label">{$t.rename}</span></button>{/if}
+              <button class="icon-button danger" title={$t.delete} aria-label={$t.delete} disabled={busy} onclick={() => ask('delete', entry)}><Icon name="trash" size={22} /><span class="action-label">{$t.delete}</span></button>
+            </div></td>
           </tr>
         {/each}
       </tbody>
@@ -227,7 +250,7 @@
   .breadcrumbs{flex:1;min-width:0;gap:3px;margin:0}
   .breadcrumbs button{min-height:34px;padding:5px;overflow-wrap:anywhere;text-align:left;min-width:0}
   .file-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
-  .file-actions button{min-height:34px;padding:6px 12px;font-size:12px}
+  .file-actions :is(button,a){min-height:34px;padding:6px 12px;font-size:12px}
   .table-wrap{flex:1}
   table{table-layout:fixed}
   th:nth-child(2){width:12%}
@@ -262,7 +285,7 @@
     .breadcrumbs{flex-basis:100%}
     .breadcrumbs button{min-height:44px}
     .file-actions{justify-content:flex-start}
-    .file-actions button{min-height:44px;padding:6px 8px;gap:4px}
+    .file-actions :is(button,a){min-height:44px;padding:6px 8px;gap:4px}
     .table-wrap{overflow:visible}
     table,tbody{display:block;width:100%}
     thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

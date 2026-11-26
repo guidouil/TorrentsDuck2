@@ -74,6 +74,10 @@ Les affiches proviennent de TMDB si `TMDB_READ_ACCESS_TOKEN` est configuré côt
 
 L’explorateur affiche tout le dossier sans pagination. Les tris par date et par nom mélangent dossiers et fichiers selon la valeur choisie.
 
+### Télécharger un dossier en ZIP
+
+Dans **Fichiers**, choisir **Télécharger le dossier en ZIP** sur sa ligne ou depuis le dossier ouvert. Le navigateur télécharge une archive contenant ses fichiers et sous-dossiers, y compris les dossiers vides. Le serveur génère le ZIP pendant le téléchargement, sans stocker de copie temporaire.
+
 ### Lecture dans VLC
 
 Dans l’explorateur, l’action « Ouvrir dans VLC » prépare un lien de lecture valable six heures et révocable. Sur Android, iPhone et iPad, toucher ensuite le bouton « Ouvrir dans VLC » de la fenêtre pour transmettre le média à l’application installée ; le navigateur peut demander confirmation. Le site ne peut pas vérifier si VLC est installé. La copie du lien et la playlist restent disponibles, notamment sur ordinateur ou si le navigateur bloque l’ouverture de l’application.

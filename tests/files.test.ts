@@ -1,10 +1,12 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, symlink, rm, readdir, utimes, lstat } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, symlink, rm, readdir, utimes, lstat, truncate } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { RequestEvent } from '@sveltejs/kit';
+import { TextWriter, Uint8ArrayReader, ZipReader } from '@zip.js/zip.js';
 import { relativePath, resolveFile, listFiles, listStreamingFiles, changeFiles, downloadFile, uploadFile, byteRange, moveWithoutReplacement } from '../src/lib/server/files';
 import { POST } from '../src/routes/api/files/+server';
+import { GET as archive, HEAD as archiveHead } from '../src/routes/api/files/archive/+server';
 import { GET as streaming } from '../src/routes/api/files/streaming/+server';
 import { GET as play, HEAD as playbackHead } from '../src/routes/api/files/play/[token]/[[filename]]/+server';
 
@@ -29,10 +31,82 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(directory, { recursive: true, force: true }); });
 
-function event<Route extends '/api/files' | '/api/files/streaming' | '/api/files/play/[token]/[[filename]]' = '/api/files'>(url: string, options: RequestInit = {}) {
+function event<Route extends '/api/files' | '/api/files/archive' | '/api/files/streaming' | '/api/files/play/[token]/[[filename]]' = '/api/files'>(url: string, options: RequestInit = {}) {
 	const request = new Request(url, options);
 	return { request, url: new URL(url) } as RequestEvent<Record<string, never>, Route>;
 }
+
+describe('folder ZIP download', () => {
+	function archiveEvent(target: string, method = 'GET') {
+		return event<'/api/files/archive'>(`http://localhost/api/files/archive?space=downloads&path=${encodeURIComponent(target)}`, { method });
+	}
+
+	it.each([401, 403])('checks access before opening a path (%s)', async (status) => {
+		mocks.member.mockRejectedValue({ status });
+		await expect(archive(archiveEvent('../share'))).rejects.toMatchObject({ status });
+	});
+
+	it('rejects the space root, files, traversals and symlink targets', async () => {
+		mocks.member.mockResolvedValue({ id: 'archive-invalid', role: 'member' });
+		await symlink(process.env.SHARE_DIR!, path.join(process.env.DOWNLOADS_DIR!, 'escape'));
+		for (const [target, status] of [['', 400], ['movie.mp4', 400], ['../share', 400], ['escape', 403], ['missing', 404]] as const) {
+			await expect(archive(archiveEvent(target))).rejects.toMatchObject({ status });
+		}
+	});
+
+	it('streams a named archive with nested and empty entries, excluding links and unfinished uploads', async () => {
+		mocks.member.mockResolvedValue({ id: 'archive-member', role: 'member' });
+		process.env.FILE_DELIVERY = 'nginx';
+		const name = "Été d'amis";
+		const folder = path.join(process.env.DOWNLOADS_DIR!, name);
+		await mkdir(path.join(folder, 'nested', 'empty'), { recursive: true });
+		await writeFile(path.join(folder, 'nested', 'légende.txt'), 'contenu');
+		await writeFile(path.join(folder, 'zero.txt'), '');
+		await writeFile(path.join(folder, 'nested', '.duck-upload-123'), 'unfinished');
+		await symlink(path.join(process.env.DOWNLOADS_DIR!, 'movie.mp4'), path.join(folder, 'nested', 'link.mp4'));
+		const response = await archive(archiveEvent(name));
+		expect(response.headers.get('content-type')).toBe('application/zip');
+		expect(response.headers.get('content-disposition')).toBe("attachment; filename*=UTF-8''%C3%89t%C3%A9%20d%27amis.zip");
+		expect(response.headers.get('cache-control')).toBe('private, no-store');
+		expect(response.headers.has('x-accel-redirect')).toBe(false);
+		const head = await archiveHead(archiveEvent(name, 'HEAD'));
+		expect(head.body).toBeNull();
+		expect([...head.headers]).toEqual([...response.headers]);
+		const zip = new ZipReader(new Uint8ArrayReader(await response.bytes()));
+		try {
+			const entries = await zip.getEntries();
+			expect(entries.map((entry) => entry.filename).sort()).toEqual([
+				`${name}/`, `${name}/nested/`, `${name}/nested/empty/`, `${name}/nested/légende.txt`, `${name}/zero.txt`
+			]);
+			const text = entries.find((entry) => !entry.directory && entry.filename.endsWith('/légende.txt'));
+			if (!text || text.directory) throw new Error('Missing archive file');
+			expect(await text.getData(new TextWriter(), { checkSignature: true })).toBe('contenu');
+			expect(entries.find((entry) => entry.filename.endsWith('/zero.txt'))).toMatchObject({ directory: false, uncompressedSize: 0 });
+		} finally { await zip.close(); }
+	});
+
+	it('starts streaming a file larger than 4 GiB with a ZIP64 header', async () => {
+		mocks.member.mockResolvedValue({ id: 'archive-large', role: 'member' });
+		const folder = path.join(process.env.DOWNLOADS_DIR!, 'large');
+		const file = path.join(folder, 'video.mkv');
+		await mkdir(folder);
+		await writeFile(file, '');
+		await truncate(file, 2 ** 32 + 1);
+		const response = await archive(archiveEvent('large'));
+		const reader = response.body!.getReader();
+		try {
+			let prefix = Buffer.alloc(0);
+			while (prefix.length < 128) {
+				const { value, done } = await reader.read();
+				if (done) throw new Error('Archive ended before the file header');
+				prefix = Buffer.concat([prefix, value]);
+			}
+			const nextHeader = prefix.indexOf(Buffer.from('504b0304', 'hex'), 4);
+			expect(nextHeader).toBeGreaterThan(4);
+			expect(prefix.readUInt16LE(nextHeader + 4)).toBe(45); // ZIP version 4.5 supports ZIP64.
+		} finally { await reader.cancel(); }
+	});
+});
 
 describe('download deletion API', () => {
 	it.each(['admin', 'member'])('allows an authenticated %s to delete files and nonempty folders', async (role) => {

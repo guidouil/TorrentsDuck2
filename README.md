@@ -76,6 +76,10 @@ Posters come from TMDB when `TMDB_READ_ACCESS_TOKEN` is configured on the server
 
 The explorer displays the whole folder without pagination. Date and name sorting interleave folders and files according to the selected value.
 
+### Folder ZIP downloads
+
+In **Files**, choose **Download folder as ZIP** next to a folder or from inside it. The browser downloads an archive with its files and subfolders, including empty folders. The server builds the ZIP as it sends it, without storing a temporary copy.
+
 ### VLC playback
 
 In the file browser, “Open in VLC” prepares a revocable playback link valid for six hours. On Android, iPhone and iPad, then tap the dialog's “Open in VLC” button to pass the media to the installed app; the browser may ask for confirmation. The website cannot check whether VLC is installed. Copying the link and downloading the playlist remain available, including on desktop or when the browser blocks opening the app.
