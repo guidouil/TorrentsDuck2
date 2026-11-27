@@ -396,6 +396,15 @@ Image cleanup runs before building and on exit, including failures: only untagge
 
 Keep regular off-host backups and test their restoration separately: this script does not create one for every deployment. It does not automatically pull new PostgreSQL or Certbot images; update those as a maintenance operation. Review any new `.env.example` variables before deploying. Preserve `.env`, `DATA_ROOT` and existing secrets, particularly `POSTGRES_ADMIN_PASSWORD`, `POSTGRES_PASSWORD` and the password in `DATABASE_URL`: changing only these variables does not change the passwords of an initialized database. Rotation must coordinate PostgreSQL and application configuration. Keep PostgreSQL on major version 17 for this procedure; a major version upgrade requires a dedicated migration. Repeat the functional checks after updating.
 
+### Verify the qBittorrent network ranges after updating
+
+Dynamic allocations on `torrentduck_rpc` and `torrentduck_torrent` are limited to `172.30.20.128/25` and `172.30.40.128/25`. The fixed addresses `172.30.20.2` and `172.30.40.2` remain available for qBittorrent even if `web` starts first. The update recreates networks that still use the old range and recreates the `web` and `qbittorrent` containers with their persistent mounts. This briefly interrupts the site and transfers. Check both ranges after updating.
+
+```sh
+sudo docker network inspect torrentduck_rpc torrentduck_torrent \
+  --format '{{.Name}} {{(index .IPAM.Config 0).IPRange}}'
+```
+
 ### Change the qBittorrent peer port
 
 On an existing installation using `51413`, first open the new TCP/UDP port on the host and in the provider's firewall. To switch to `42420` with the updated code:

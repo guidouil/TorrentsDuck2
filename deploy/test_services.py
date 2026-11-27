@@ -3,6 +3,7 @@ import base64
 import hashlib
 import importlib.util
 import io
+import ipaddress
 import json
 import os
 import shlex
@@ -128,6 +129,75 @@ esac
                     if scenario == "failed-health":
                         self.assertNotIn("Deployment complete", result.stdout)
 
+    def test_deploy_replaces_legacy_torrent_networks_before_starting_services(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for directory in ("bin", "deploy", "scripts"):
+                (root / directory).mkdir()
+            (root / ".env").write_text("FIXTURE=1\n")
+            (root / "deploy/firewall.sh").touch()
+            script = root / "scripts/deploy.sh"
+            shutil.copyfile(Path(__file__).resolve().parents[1] / "scripts/deploy.sh", script)
+            stubs = {
+                "id": "#!/bin/sh\necho 0\n",
+                "install": "#!/bin/sh\nexit 0\n",
+                "systemctl": "#!/bin/sh\nexit 0\n",
+                "docker": '''#!/bin/sh
+echo "docker $*" >> "$CALLS"
+if test "$1 $2" = "network inspect"; then
+  for name do :; done
+  case "$name" in
+    torrentduck_rpc) range=$RPC_RANGE;;
+    torrentduck_torrent) range=$TORRENT_RANGE;;
+    *) exit 2;;
+  esac
+  test "$range" != missing || exit 1
+  printf '%s\\n' "$range"
+fi
+''',
+            }
+            for name, body in stubs.items():
+                path = root / "bin" / name
+                path.write_text(body)
+                path.chmod(0o700)
+            calls = root / "calls"
+            environment = {**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "CALLS": str(calls)}
+            rpc, torrent = "torrentduck_rpc", "torrentduck_torrent"
+            for rpc_range, torrent_range, removed in [
+                ("missing", "missing", []),
+                ("172.30.20.128/25", "172.30.40.128/25", []),
+                ("", "", [rpc, torrent]),
+                ("172.30.20.128/25", "", [torrent]),
+            ]:
+                with self.subTest(rpc_range=rpc_range, torrent_range=torrent_range):
+                    calls.write_text("")
+                    result = subprocess.run(["sh", str(script)], env={
+                        **environment, "RPC_RANGE": rpc_range, "TORRENT_RANGE": torrent_range,
+                    }, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    commands = calls.read_text().splitlines()
+                    build = commands.index("docker compose build --pull")
+                    startup = next(
+                        index for index, command in enumerate(commands)
+                        if command.startswith(("docker compose up ", "docker compose run "))
+                    )
+                    self.assertEqual(commands[startup], "docker compose up -d --wait postgres")
+                    inspections = [command for command in commands if command.startswith("docker network inspect ")]
+                    self.assertCountEqual([command.split()[-1] for command in inspections], [rpc, torrent])
+                    mutations = [
+                        command for command in commands
+                        if command.startswith(("docker compose stop ", "docker compose rm ", "docker network rm "))
+                    ]
+                    if removed:
+                        self.assertEqual(mutations[:2], ["docker compose stop web qbittorrent", "docker compose rm -f web qbittorrent"])
+                        self.assertCountEqual([
+                            network for command in mutations[2:]
+                            for network in command.removeprefix("docker network rm ").split()
+                        ], removed)
+                    else:
+                        self.assertEqual(mutations, [])
+                    self.assertEqual(commands[build + 1:startup], inspections + mutations)
+
     @unittest.skipUnless(shutil.which("docker"), "Docker CLI unavailable")
     def test_local_compose_is_isolated_and_persistent(self):
         result = subprocess.run(
@@ -229,6 +299,24 @@ esac
             for mount in configuration.get("tmpfs", []):
                 with self.subTest(service=service, mount=mount):
                     self.assertTrue(Path(mount.split(":", 1)[0]).is_absolute())
+
+    @unittest.skipUnless(shutil.which("docker"), "Docker CLI unavailable")
+    def test_qbt_static_addresses_are_outside_dynamic_pools(self):
+        for options in [[], ["-f", "compose.local.yaml"]]:
+            result = subprocess.run(
+                ["docker", "compose", "--env-file", ".env.example", *options, "config", "--format", "json"],
+                cwd=Path(__file__).resolve().parents[1], check=True, capture_output=True, text=True,
+            )
+            configuration = json.loads(result.stdout)
+            for name, attachment in configuration["services"]["qbittorrent"]["networks"].items():
+                with self.subTest(options=options, network=name):
+                    config, = configuration["networks"][name]["ipam"]["config"]
+                    subnet = ipaddress.ip_network(config["subnet"])
+                    dynamic = ipaddress.ip_network(config["ip_range"])
+                    address = ipaddress.ip_address(attachment["ipv4_address"])
+                    self.assertTrue(dynamic.subnet_of(subnet))
+                    self.assertIn(address, subnet)
+                    self.assertNotIn(address, dynamic)
 
     @unittest.skipUnless(shutil.which("docker"), "Docker CLI unavailable")
     def test_qbt_peer_port_matches_published_tcp_and_udp_ports(self):

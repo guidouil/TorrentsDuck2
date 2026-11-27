@@ -216,7 +216,8 @@ services:
 networks:
   edge: { ipam: { config: [{ subnet: 172.30.10.0/24 }] } }
   database: { internal: true, ipam: { config: [{ subnet: 172.30.11.0/24 }] } }
-  rpc: { internal: true, ipam: { config: [{ subnet: 172.30.20.0/24 }] } }
+  # Keep qBittorrent's fixed addresses outside Docker's dynamic pools.
+  rpc: { internal: true, ipam: { config: [{ subnet: 172.30.20.0/24, ip_range: 172.30.20.128/25 }] } }
   auth: { internal: true, ipam: { config: [{ subnet: 172.30.30.0/24 }] } }
-  torrent: { ipam: { config: [{ subnet: 172.30.40.0/24 }] } }
+  torrent: { ipam: { config: [{ subnet: 172.30.40.0/24, ip_range: 172.30.40.128/25 }] } }
   ftp_edge: { ipam: { config: [{ subnet: 172.30.50.0/24 }] } }

@@ -134,4 +134,4 @@ volumes:
 networks:
   edge:
   database: {internal: true}
-  rpc: {internal: true, ipam: {config: [{subnet: 172.30.20.0/24}]}}
+  rpc: {internal: true, ipam: {config: [{subnet: 172.30.20.0/24, ip_range: 172.30.20.128/25}]}}

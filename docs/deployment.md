@@ -408,6 +408,15 @@ Le nettoyage des images s'exécute avant la construction et à la sortie, même 
 
 Conserver une sauvegarde externe régulière et éprouver sa restauration séparément : ce script n'en crée pas à chaque déploiement. Il ne télécharge pas automatiquement de nouvelles images PostgreSQL ou Certbot ; leur mise à jour reste une opération de maintenance. Examiner les éventuelles nouvelles variables de `.env.example` avant le déploiement. Garder `.env`, `DATA_ROOT` et les secrets existants, en particulier `POSTGRES_ADMIN_PASSWORD`, `POSTGRES_PASSWORD` et le mot de passe de `DATABASE_URL` : changer seulement ces variables ne change pas les mots de passe d'une base déjà initialisée. Une rotation doit coordonner PostgreSQL et la configuration applicative. Maintenir PostgreSQL en version majeure 17 pour cette procédure ; un changement de version majeure exige une migration dédiée. Reprendre les contrôles de fonctionnement après la mise à jour.
 
+### Vérifier les plages réseau de qBittorrent après mise à jour
+
+Les attributions dynamiques des réseaux `torrentduck_rpc` et `torrentduck_torrent` sont limitées à `172.30.20.128/25` et `172.30.40.128/25`. Les adresses fixes `172.30.20.2` et `172.30.40.2` restent disponibles pour qBittorrent même si `web` démarre en premier. La mise à jour recrée les réseaux qui utilisent encore l’ancienne plage ainsi que les conteneurs `web` et `qbittorrent`, puis remonte les données persistantes. Cette opération interrompt brièvement le site et les transferts. Vérifier les deux plages après la mise à jour.
+
+```sh
+sudo docker network inspect torrentduck_rpc torrentduck_torrent \
+  --format '{{.Name}} {{(index .IPAM.Config 0).IPRange}}'
+```
+
 ### Changer le port des pairs qBittorrent
 
 Sur une installation existante utilisant `51413`, ouvrir d'abord le nouveau port TCP/UDP sur l'hôte et le pare-feu du fournisseur. Pour passer à `42420` avec le code à jour :
